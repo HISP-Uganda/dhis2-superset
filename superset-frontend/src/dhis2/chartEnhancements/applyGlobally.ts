@@ -26,6 +26,10 @@
 import { getChartControlPanelRegistry } from '@superset-ui/core';
 import { withEnhancedControls } from './withEnhancedControls';
 import { getOptionsByType } from './optionsComposer';
+import {
+  buildCategoryAxisSection,
+  CATEGORY_AXIS_SECTION_MARKER_KEY,
+} from './sections/categoryAxisSection';
 
 /**
  * Charts whose transformProps already call preprocessForVariableAxis.
@@ -145,6 +149,62 @@ function stripAdhocFiltersFromSections(config: any): any {
   return { ...config, controlPanelSections: newSections };
 }
 
+/**
+ * Phase 2 Fix #1 — move the shared ``x_axis`` control out of the
+ * plugin's Query section into a dedicated "Category Axis" section
+ * on the Data tab. This separates "pick the fields" (metrics +
+ * filters) from "assign a field to the category role" and sets up
+ * Phase 2 Fix #5's full axis-reassignment UI.
+ *
+ * Idempotent: if the section is already present (marker set), the
+ * config is returned unchanged. If no section ever referenced
+ * ``x_axis``, the plugin doesn't use that control and nothing is
+ * injected.
+ */
+function moveXAxisToCategoryAxis(config: any): any {
+  if (!config?.controlPanelSections) return config;
+  const sections = config.controlPanelSections as any[];
+  if (
+    sections.some(
+      s => s && (s as any)[CATEGORY_AXIS_SECTION_MARKER_KEY] === true,
+    )
+  ) {
+    return config;
+  }
+  const nameOf = (entry: unknown): string | undefined => {
+    if (typeof entry === 'string') return entry;
+    if (entry && typeof entry === 'object')
+      return (entry as any).name as string | undefined;
+    return undefined;
+  };
+  const containsXAxis = sections.some(section =>
+    (section?.controlSetRows ?? []).some(
+      (row: unknown) =>
+        Array.isArray(row) && row.some(entry => nameOf(entry) === 'x_axis'),
+    ),
+  );
+  if (!containsXAxis) return config;
+
+  const strippedSections = sections
+    .map(section => {
+      if (!section?.controlSetRows) return section;
+      const rows = (section.controlSetRows as unknown[])
+        .map(row => {
+          if (!Array.isArray(row)) return row;
+          return row.filter(entry => nameOf(entry) !== 'x_axis');
+        })
+        .filter((row: any) => !Array.isArray(row) || row.length > 0);
+      if (!rows.length) return null;
+      return { ...section, controlSetRows: rows };
+    })
+    .filter(Boolean);
+
+  return {
+    ...config,
+    controlPanelSections: [buildCategoryAxisSection(), ...strippedSections],
+  };
+}
+
 export function applyChartEnhancementsGlobally(): void {
   const registry = getChartControlPanelRegistry();
   const keys: string[] = ((registry as any).keys?.() ?? []) as string[];
@@ -159,11 +219,15 @@ export function applyChartEnhancementsGlobally(): void {
     //       duplicated Dimensions + Filters and conflicted with
     //       Data Variables auto-trigger (showed __dhis2_value as
     //       every series name when both were set).
+    //   (5) moveXAxisToCategoryAxis — Phase 2 Fix #1. Pull x_axis
+    //       out of Query and surface it as the "Category Axis"
+    //       section at the top of the Data tab.
     const withAdvanced: any = withEnhancedControls(current as any);
     const composed: any = getOptionsByType(key, withAdvanced);
     const deduped: any = stripAdhocFiltersFromSections(composed);
     const trimmed: any = dropRemovedSections(deduped);
-    registry.registerValue(key, trimmed as any);
+    const categorised: any = moveXAxisToCategoryAxis(trimmed);
+    registry.registerValue(key, categorised as any);
   }
 }
 
