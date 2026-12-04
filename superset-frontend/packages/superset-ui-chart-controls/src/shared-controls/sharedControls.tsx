@@ -266,7 +266,47 @@ const row_limit: SharedControlConfig<'SelectControl'> = {
   freeForm: true,
   label: t('Row limit'),
   clearable: false,
-  mapStateToProps: state => ({ maxValue: state?.common?.conf?.SQL_MAX_ROW }),
+  mapStateToProps: state => {
+    // Warn when the row limit is likely too tight for the chart's
+    // cartesian shape: with x_axis + N dimensions + M metrics the
+    // SQL will GROUP BY (x_axis, dim1, dim2, ...), producing roughly
+    // |x_axis_values| × |dim1| × |dim2| × … tuples. A low row_limit
+    // (≤ 100) silently truncates the result and the chart renders
+    // just the first few groups — a surprise that bit slice 165
+    // (row_limit=10 → only 1 period, 4 regions survived). Flag this
+    // inline so the author catches it before hitting Run.
+    const controls = (state as any)?.controls || {};
+    const rowLimit = Number(controls.row_limit?.value ?? 0);
+    const xAxis = controls.x_axis?.value;
+    const groupby = controls.groupby?.value;
+    const metrics = controls.metrics?.value;
+    const dimCount = Array.isArray(groupby)
+      ? groupby.length
+      : groupby
+        ? 1
+        : 0;
+    const metricCount = Array.isArray(metrics)
+      ? metrics.length
+      : metrics
+        ? 1
+        : 0;
+    const hasCartesianShape = xAxis && dimCount > 0 && metricCount > 0;
+    const warning =
+      hasCartesianShape && rowLimit > 0 && rowLimit <= 100
+        ? t(
+            'Row limit %(limit)s is likely too tight for a chart with an ' +
+              'x-axis + %(dims)s dimension(s) + %(metrics)s metric(s). The ' +
+              'SQL GROUPs BY every (x-axis × dimension) combination, so the ' +
+              'default truncates to just the top %(limit)s rows ordered by ' +
+              'your metric. Bump to 10000+ for most time-series layouts.',
+            { limit: rowLimit, dims: dimCount, metrics: metricCount },
+          )
+        : undefined;
+    return {
+      maxValue: state?.common?.conf?.SQL_MAX_ROW,
+      warning,
+    };
+  },
   validators: [
     legacyValidateInteger,
     (v, state) => validateMaxValue(v, state?.maxValue || DEFAULT_MAX_ROW),

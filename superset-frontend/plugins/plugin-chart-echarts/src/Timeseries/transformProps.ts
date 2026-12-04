@@ -668,6 +668,12 @@ export default function transformProps(
     nameGap: convertInteger(xAxisTitleMargin),
     nameLocation: 'middle',
     axisLabel: {
+      // Guarantee the end-cap labels always render. With a single
+      // x-axis value (e.g. one period), ECharts' default hideOverlap
+      // path drops the lone tick; forcing min / max keeps the author
+      // informed about which category their bars sit under.
+      showMinLabel: true,
+      showMaxLabel: true,
       hideOverlap: true,
       formatter: xAxisFormatter,
       rotate: xAxisLabelRotation,
